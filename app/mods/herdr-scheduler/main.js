@@ -111,8 +111,9 @@ export default class Scheduler extends View {
       return run(row.where === "background" ? "terminal.peek" : "pane.focus", { terminal: row.terminal });
     if (this.output?.id === row.id) { this.output = null; return cx.notify(); }
     cx.spawn(async (cx) => {
-      const r = row.removed ? { code: 1 } : await hc(["read", row.terminal, "--lines", "200"]);
-      const text = r.code === 0 ? r.stdout.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim() : "";
+      const r = row.screen ? { code: 0, stdout: row.screen } : row.removed ? { code: 1 } : await hc(["read", row.terminal, "--lines", "200"]);
+      // hc's own notes ("[hc] incomplete: …") aren't the agent's screen.
+      const text = r.code === 0 ? r.stdout.replace(/^\[hc\] .*$/gm, "").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim() : "";
       this.output = { id: row.id, text: text || L("This run's terminal is gone.") };
       cx.notify();
     });

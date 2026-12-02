@@ -182,7 +182,9 @@ Top to bottom:
   isn't ready in 2 minutes) is a "failed" row with the reason, and an error notification. Claude's
   folder trust question reports no status, so after each 20-second wait the agent's last 40 lines are
   read; "trust this folder" on them fails the run with its own reason. An agent that started but never
-  took its prompt is ended (`hc kill`), so clicking its row shows where it stopped.
+  took its prompt is ended (`hc kill`), after its screen (`hc read --lines 200`) is kept on the row as
+  `screen`: a full-screen dialog is gone from the screen once the agent is killed. Clicking the row shows
+  that screen, so where it stopped.
 - Every round of a code schedule is a history row (`round: true`, status "checked" with how many items
   `poll` returned and how many were new, or "failed" with the message). Rounds don't go into shared state (a
   write every round would redraw every mod): they are written to the day file and kept in memory, newest
@@ -268,8 +270,8 @@ Top to bottom:
   translated when shown.
 - Clicking a history row with a terminal (one still starting too, so a dialog the agent stopped at can be
   seen): a background run still alive opens in a peek (`terminal.peek`); a run in a
-  tab is gone to (`pane.focus`); an ended run's last 200 lines are read back and shown under the row in
-  the terminal font (click again to fold).
+  tab is gone to (`pane.focus`); an ended run's last 200 lines (the row's `screen` if it has one) are
+  shown under the row in the terminal font, without hc's own `[hc] ...` lines (click again to fold).
 - A "sent" row's run is over once its terminal's `turn` is past the one recorded when the prompt was sent
   (`turn` on the row; a row without it counts from 0), and for 30 seconds nothing is at work: not the
   terminal, not its `records`, not a live terminal with it as `parent`. Each tick checks, keeping in memory

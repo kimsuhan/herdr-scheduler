@@ -395,8 +395,13 @@ async function launch(bot, { where: w, agent, prompt }, id, labels = []) {
   if (made.code !== 0) throw new Error(made.stderr.trim() || made.stdout.trim());
   const terminal = JSON.parse(made.stdout).address;
   patch(id, { terminal });
-  // An agent that never took its prompt is ended: its row's last screen shows where it stopped.
-  try { await ready(terminal); } catch (e) { await hc(["kill", terminal]); throw e; }
+  // An agent that never took its prompt is ended. Its screen is kept on the row first: once killed, a
+  // full-screen dialog is gone from what `hc read` gives back.
+  try { await ready(terminal); } catch (e) {
+    patch(id, { screen: (await hc(["read", terminal, "--lines", "200"])).stdout });
+    await hc(["kill", terminal]);
+    throw e;
+  }
   const turn = terminals().find((k) => k.address === terminal)?.turn ?? 0; // the run is over past this turn
   const sent = await hc(["send", terminal, prompt, "--if", "idle", "--json"]);
   if (sent.code !== 0) throw new Error(`the prompt wasn't sent: ${sent.stderr.trim() || sent.stdout.trim()}`);
