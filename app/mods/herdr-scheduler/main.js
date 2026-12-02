@@ -4,8 +4,8 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { hc, run, theme, settings, checking, shared, setShared, spaces, terminals, pickFolder, props, appHome, home, knownAgents } from "herdr";
-import { load, tick, start, state, busy, running, setPaused, check, save, remove, roundsOf, historyDays, historyDay, current, setOverride, tidy, checkoutPath } from "./engine.js";
+import { hc, run, theme, settings, checking, setShared, spaces, pickFolder, props, appHome, home, knownAgents } from "herdr";
+import { load, tick, start, state, busy, running, setPaused, check, save, remove, roundsOf, historyDays, historyDay, current, setOverride, tidy, checkoutPath, drawing, shared, terminals } from "./engine.js";
 import { describe, next, parse, keepDays, fold } from "./schedule.js";
 import { say, LANGUAGES } from "./i18n.js";
 import { scriptPrompt, editPrompt, updatePrompt } from "./prompt.js";
@@ -202,10 +202,11 @@ export default class Scheduler extends View {
     return f.problem && L(f.problem);
   }
 
-  render() {
-    // A copy that only runs the bots, for a layout whose panel isn't always shown (a mod starts the
-    // first time it shows): put it in a floating block, which draws nothing when empty.
-    if (props()?.headless) return div();
+  // A copy that only runs the bots, for a layout whose panel isn't always shown (a mod starts the
+  // first time it shows): put it in a floating block, which draws nothing when empty.
+  render() { return props()?.headless ? div() : drawing(() => this.page()); }
+
+  page() {
     const t = theme();
     if (this.update) return this.card(t, L("Update"), this.renderUpdate(t), (cx) => { this.update = null; cx.notify(); });
     if (this.guide) return this.card(t, L("Add script"), this.renderGuide(t), (cx) => { this.guide = null; cx.notify(); });

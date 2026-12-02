@@ -405,6 +405,9 @@ Top to bottom:
   `scheduler.thread` label, and `ended` is what lets them go.
 - Every `setShared` redraws every mod. Write `scheduler.slots` and `scheduler.next` only when they
   differ from what is there.
+- `terminals()` and `shared(key)` are host calls, and the panel redraws every second: a render that
+  reads them per row and per run runs long when the app is busy, and Herdr cuts it off ("This view
+  could not be re-rendered", `interrupted`). Read each once per render; outside a render read them live.
 - A save in the mod's folder reloads it, so the only writes are the form's, and state never goes there.
   `data/` is outside it: writing there reloads nothing. `writeTextFile` makes missing folders;
   `readTextFile` reads at most 1 MiB, which is why history is a file per day.

@@ -5,9 +5,25 @@
 // write inside it reloads the mod).
 
 import * as fs from "fs/promises";
-import { hc, exec, appHome, home, settings, shared, setShared, terminals, spaces, panes, notify, readTextFile, writeTextFile } from "herdr";
+import { hc, exec, appHome, home, settings, shared as hostShared, setShared, terminals as hostTerminals, spaces, panes, notify, readTextFile, writeTextFile } from "herdr";
 import { parse, due, next, duration, items, remember, dayFile, keepDays, expired, rows, going, working, settled } from "./schedule.js";
 import { say } from "./i18n.js";
+
+// What the host reads while the panel draws: a render reads the same terminals and keys dozens of times,
+// each a host call, and Herdr cuts off a render that runs too long ("interrupted"). Outside a render every
+// read is live, so a run still reads `shared` right before its setShared.
+let drawn = null;
+export function drawing(render) {
+  drawn = { terminals: null, shared: new Map() };
+  Promise.resolve().then(() => { drawn = null; }); // a render cut off skips `finally`
+  try { return render(); } finally { drawn = null; }
+}
+export const terminals = () => (drawn ? (drawn.terminals ??= hostTerminals()) : hostTerminals());
+export function shared(key) {
+  if (!drawn) return hostShared(key);
+  if (!drawn.shared.has(key)) drawn.shared.set(key, hostShared(key));
+  return drawn.shared.get(key);
+}
 
 // Notifications in the panel's language. History notes stay English and are translated when shown.
 const L = (key, ...args) => say(shared("scheduler.lang"), key, ...args);
