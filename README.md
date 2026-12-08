@@ -30,6 +30,10 @@ There are two kinds of things it runs:
   to, and an ended run's last screen is read back into the panel. All history goes day by day.
   History is kept per schedule and day in `~/.config/herdr-app/data/herdr-scheduler/history/`, for
   `keepHistory` days (30 unless the schedule says).
+- **Bug reports.** What goes wrong without a history row (a stuck cleanup, a run held too long) is logged
+  in `~/.config/herdr-app/data/herdr-scheduler/log/`. Settings' "Copy report and open GitHub" copies the
+  versions and the recent log and opens a new issue: read it before you send it, the log can name your
+  repositories.
 - **English and Korean.**
 
 ## How it differs from a daemon

@@ -4,12 +4,12 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { hc, run, theme, settings, checking, setShared, spaces, pickFolder, props, appHome, home, knownAgents } from "herdr";
-import { load, tick, start, state, busy, running, setPaused, check, save, remove, roundsOf, historyDays, historyDay, current, setOverride, tidy, checkoutPath, drawing, shared, terminals } from "./engine.js";
+import { hc, exec, run, theme, settings, checking, setShared, spaces, pickFolder, props, appHome, home, knownAgents } from "herdr";
+import { load, tick, start, state, busy, running, setPaused, check, save, remove, roundsOf, historyDays, historyDay, current, setOverride, tidy, checkoutPath, drawing, shared, terminals, recentLog } from "./engine.js";
 import { describe, next, parse, keepDays, fold } from "./schedule.js";
 import { say, LANGUAGES } from "./i18n.js";
 import { scriptPrompt, editPrompt, updatePrompt } from "./prompt.js";
-import { VERSION, available, checkUpdate } from "./update.js";
+import { VERSION, available, checkUpdate, bugReport, ISSUE_URL } from "./update.js";
 
 const TICK = 5_000;
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -45,6 +45,7 @@ export default class Scheduler extends View {
     this.output = null; // { id, text }: an ended run's screen, read back
     this.form = null; // the new or edit form's fields, while it is shown
     this.settings = false; // the settings page is shown
+    this.reported = false; // the bug report was copied, since the settings page opened
     this.past = null; // the All history page, while shown: { name, days (newest first, null while read), i, rows }
     this.guide = null; // the Add script page, while shown: { agents (installed, null while asked), agent, copied, shown (the prompt) }
     this.update = null; // the Update page, while shown: the same as `guide`
@@ -59,10 +60,8 @@ export default class Scheduler extends View {
     cx.timer.every(TICK, (cx) => {
       if (checking() || !this.bots || Date.now() - loadedAt < SETTLE) return; // `herdr-app check` must start nothing
       for (const [bot, trigger] of tick(this.bots)) this.go(bot, trigger, cx);
-      if (this.tidying) return; // the last tidy's hc calls can outlast a tick
-      this.tidying = true;
       const bots = this.bots;
-      cx.spawn(async (cx) => { try { await tidy(bots); } finally { this.tidying = false; } cx.notify(); });
+      cx.spawn(async (cx) => { await tidy(bots); cx.notify(); });
     });
     // The timers count seconds. Not in the headless copy, which draws nothing.
     if (!props()?.headless) cx.timer.every(1000, (cx) => cx.notify());
@@ -313,7 +312,19 @@ export default class Scheduler extends View {
     const lang = shared("scheduler.lang") ?? "en";
     return v_flex().p(14).gap(6)
       .child(div().text_size(11).font_semibold().text_color(t.dim).child(L("Language")))
-      .child(this.pills("s-lang", LANGUAGES, lang, t, (v) => setShared("scheduler.lang", v)));
+      .child(this.pills("s-lang", LANGUAGES, lang, t, (v) => setShared("scheduler.lang", v)))
+      .child(div().pt(12).text_size(11).font_semibold().text_color(t.dim).child(L("Report a bug")))
+      .child(div().text_size(11.5).text_color(t.muted).child(L("Copies the versions and the recent log, then opens a new GitHub issue to paste them into. Read it before you send it: the log can name your terminals, schedules and repositories.")))
+      .child(h_flex().child(h_flex().id("s-report").h(26).px(10).items_center().rounded(6).text_size(12).cursor_pointer()
+        .bg(t.raised).border_1().border_color(t.border).hover((st) => st.bg(t.hover))
+        .on_click((_e, cx) => cx.spawn(async (cx) => {
+          const v = await exec("herdr-app", ["--version"]).catch(() => null);
+          cx.write_to_clipboard(bugReport(v?.code === 0 ? v.stdout.trim() : "", await recentLog(40)));
+          cx.open_url(ISSUE_URL);
+          this.reported = true;
+          cx.notify();
+        }))
+        .child(L(this.reported ? "Copied. Paste it into the issue" : "Copy report and open GitHub"))));
   }
 
   // The panel: a header with a title (a back button when `back`), a scrolling body, and on the list
@@ -336,7 +347,7 @@ export default class Scheduler extends View {
           .text_color(color).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
           .on_click((_e, cx) => onClick(cx)).child(svg(`mods/herdr-scheduler/${icon}.svg`).size(14)).child(L(label));
         return el.child(v_flex().flex_none().px(8).pt(4).pb(8).border_t(1).border_color(t.border)
-          .child(row("scheduler-settings", "settings", "Settings", t.muted, (cx) => { this.settings = true; cx.notify(); }))
+          .child(row("scheduler-settings", "settings", "Settings", t.muted, (cx) => { this.settings = true; this.reported = false; cx.notify(); }))
           .child(row("scheduler-add", "plus", "Add schedule", t.dim, (cx) => this.edit(null, cx)))
           .child(row("scheduler-add-script", "script", "Add script", t.dim, (cx) => this.addScript(cx))));
       });

@@ -2,11 +2,12 @@
 // State is in shared "scheduler.*": slots (the last slot seen per bot), paused, history (the newest
 // runs), next, and for code bots seen (the item keys handled) and state (each bot's own store). All
 // history is kept in day files under data/herdr-scheduler/history/<bot>/, outside the mod folder (a
-// write inside it reloads the mod).
+// write inside it reloads the mod), and what went wrong with no history row to show it under
+// data/herdr-scheduler/log/, for a bug report.
 
 import * as fs from "fs/promises";
 import { hc, exec, appHome, home, settings, shared as hostShared, setShared, terminals as hostTerminals, spaces, panes, notify, readTextFile, writeTextFile } from "herdr";
-import { parse, due, next, duration, items, remember, dayFile, keepDays, expired, rows, going, working, settled } from "./schedule.js";
+import { parse, due, next, duration, items, remember, dayFile, keepDays, expired, rows, going, working, still, settled, HOLD } from "./schedule.js";
 import { say } from "./i18n.js";
 
 // What the host reads while the panel draws: a render reads the same terminals and keys dozens of times,
@@ -40,6 +41,7 @@ export const where = (w) => (w.background ? "background" : w.space != null ? "sp
 
 const JOBS = () => `${appHome()}/mods/herdr-scheduler/jobs`;
 const HISTORY_DIR = () => `${appHome()}/data/herdr-scheduler/history`;
+const LOG_DIR = () => `${appHome()}/data/herdr-scheduler/log`;
 
 // A run's where, agent and prompt (a prompt bot's, or a code bot's ctx.start), checked.
 function runnable({ where: w, agent, prompt }) {
@@ -165,8 +167,8 @@ async function moveHistory(from, to) {
 const files = new Map();
 let queue = Promise.resolve();
 
-// Adds rows (without `bot`, the folder says it) to their bot's day files.
-function append(bot, list) {
+// Adds rows (without `bot`, the folder says it) to the day files in folder `dir`.
+function append(dir, list) {
   const job = queue.then(async () => {
     const byFile = new Map();
     for (const { bot: _, ...r } of list) {
@@ -174,7 +176,7 @@ function append(bot, list) {
       byFile.set(file, (byFile.get(file) ?? "") + line + "\n");
     }
     for (const [file, text] of byFile) {
-      const path = `${HISTORY_DIR()}/${bot}/${file}`;
+      const path = `${dir}/${file}`;
       // ponytail: readTextFile reads up to 1 MiB, so a day file past that can't take more rows; a day
       // of 1-minute rounds is about 140 KB. If it shows, split a day file.
       for (let tries = 0; ; tries++) {
@@ -192,20 +194,16 @@ function append(bot, list) {
 // Moves rows out of shared into the day files: those past a bot's newest HISTORY, and those of bots
 // that are gone. Written first and dropped after, so a reload in between writes them again (reading
 // drops the repeat).
-let archiving = false; // copies of the mod each tick: one archive at a time, or rows are written twice
 async function archive(names) {
-  if (archiving) return;
-  archiving = true;
-  try {
-    const count = {}, out = new Map();
-    for (const r of shared("scheduler.history") ?? [])
-      if (!names.has(r.bot) || (count[r.bot] = (count[r.bot] ?? 0) + 1) > HISTORY) out.set(r.bot, [...(out.get(r.bot) ?? []), r]);
-    const done = new Set();
-    for (const [bot, list] of out) {
-      try { await append(bot, list); for (const r of list) done.add(r.id); } catch {} // stays in shared: next tick tries again
-    }
-    if (done.size) setShared("scheduler.history", (shared("scheduler.history") ?? []).filter((r) => !done.has(r.id)));
-  } finally { archiving = false; }
+  const count = {}, out = new Map();
+  for (const r of shared("scheduler.history") ?? [])
+    if (!names.has(r.bot) || (count[r.bot] = (count[r.bot] ?? 0) + 1) > HISTORY) out.set(r.bot, [...(out.get(r.bot) ?? []), r]);
+  const done = new Set();
+  for (const [bot, list] of out) {
+    // Not written: it stays in shared and the next tick tries again.
+    try { await append(`${HISTORY_DIR()}/${bot}`, list); for (const r of list) done.add(r.id); } catch (e) { log("history not written", { bot, note: String(e?.message ?? e) }); }
+  }
+  if (done.size) setShared("scheduler.history", (shared("scheduler.history") ?? []).filter((r) => !done.has(r.id)));
 }
 
 // Removes day files older than each bot's keepHistory. A folder whose bot is gone keeps KEEP days,
@@ -222,6 +220,20 @@ async function prune(bots) {
     for (const f of old) await fs.unlink(`${dir}/${f}`);
     if (!(bot in keep) && old.length === all.length) await fs.rmdir(dir).catch(() => {}); // not empty: something else is in it
   }
+  for (const f of expired(await list(LOG_DIR()), KEEP, Date.now())) await fs.unlink(`${LOG_DIR()}/${f}`);
+}
+
+// Notes what went wrong where no history row shows it (`what`, and what tells it apart), in the log
+// day files. Never throws: a note that can't be written is lost.
+function log(what, fields = {}) {
+  append(LOG_DIR(), [{ id: hex(8), at: Date.now(), what, ...fields }]).catch(() => {});
+}
+
+// The newest `n` log lines, newest first, from the last two day files.
+export async function recentLog(n) {
+  const days = (await list(LOG_DIR())).filter((f) => f.endsWith(".jsonl")).slice(-2);
+  const texts = await Promise.all(days.map((f) => readTextFile(`${LOG_DIR()}/${f}`).catch(() => "")));
+  return rows(texts.join("\n")).slice(0, n);
 }
 
 // A bot's history day by day for the panel: the days there are, newest first, and one day's rows
@@ -242,9 +254,32 @@ export async function historyDay(name, file) {
 // and doesn't hold the bot.
 export const busy = (name) => {
   const open = new Set((shared("scheduler.history") ?? []).filter((r) => r.bot === name && (r.status === "starting" || r.status === "sent")).map((r) => r.id));
-  const all = terminals();
-  return all.find((k) => k.state === "live" && open.has(k.labels?.["scheduler.run"]) && working(k, all.filter((c) => c.parent === k.address)));
+  const all = terminals(), now = Date.now();
+  return all.find((k) => {
+    if (k.state !== "live" || !open.has(k.labels?.["scheduler.run"])) return false;
+    const kids = all.filter((c) => c.parent === k.address);
+    return working(k, kids, calmOf(k, kids, now), now);
+  });
 };
+// still()'s, by terminal address, kept in memory: a reload starts the hold again.
+const calm = new Map();
+const released = new Set(); // "<address>@<turn>" whose hold was logged
+// still() for terminal `k` (its children `kids`), kept. The first time the hold lets go of helpers that
+// are still at work, the log says which: the hold only ends what would otherwise hold for ever.
+function calmOf(k, kids, now) {
+  const c = still(k, calm.get(k.address), now);
+  c ? calm.set(k.address, c) : calm.delete(k.address);
+  const at = `${k.address}@${k.turn}`;
+  if (c && now - c.at >= HOLD && !released.has(at) && working(k, kids)) {
+    released.add(at);
+    log("hold passed", {
+      terminal: k.address, bot: k.labels?.["scheduler.bot"], run: k.labels?.["scheduler.run"], turn: k.turn,
+      records: Object.values(k.records ?? {}).filter((r) => going(r.state)).map((r) => r.title ?? r.app ?? "?"),
+      children: kids.filter((x) => x.state === "live" && (going(x.status) || !x.status)).map((x) => x.address),
+    });
+  }
+  return c;
+}
 // Bots with a run being started or a round going, in this JS thread (copies of the mod share it, a
 // reload empties it): one bot never has two at once, and a "starting" row of a bot not in here was cut off.
 const active = new Set();
@@ -360,28 +395,46 @@ async function reap(bot) {
 // continued). The idle agents of schedules that are gone go too, with their terminals. Not with no
 // schedules at all, which is also what an unreadable jobs/ folder looks like.
 const quiet = new Map(); // settled()'s quiet, by terminal address
+// The tidy going now, { at, step }: copies of the mod each tick, and its calls can outlast a tick, so one
+// at a time. One going 5 minutes is taken for stuck (a call that never came back): the log says at which
+// step, and the next one starts.
+let tidying = null;
 export async function tidy(bots) {
-  const names = new Set(bots.map((b) => b.name));
+  const names = new Set(bots.map((b) => b.name)), now = Date.now();
   if (!names.size) return;
-  await archive(names);
-  await prune(bots);
-  const now = Date.now();
-  for (const k of terminals()) {
-    if (k.state !== "live") continue;
-    const bot = k.labels?.["scheduler.bot"], kept = k.labels?.["herdr.tab"] || k.labels?.["scheduler.thread"];
-    if (bot && !names.has(bot)) {
-      if (!kept && !going(k.status)) { await hc(["kill", k.address]); await hc(["rm", k.address]); }
-      continue;
-    }
-    const row = (shared("scheduler.history") ?? []).find((r) => r.id === k.labels?.["scheduler.run"] && r.terminal === k.address);
-    if (row?.status !== "sent") continue; // not one still waiting for its prompt
-    // A row from before `turn` was kept counts from 0: any ended turn.
-    const s = settled(k, row.turn ?? 0, terminals().filter((c) => c.parent === k.address), quiet.get(k.address), now);
-    if (!s.over) { s.quiet ? quiet.set(k.address, s.quiet) : quiet.delete(k.address); continue; }
-    quiet.delete(k.address);
-    patch(row.id, { status: "done" });
-    if (!kept) await hc(["kill", k.address]);
+  if (tidying) {
+    if (now - tidying.at < 5 * 60_000) return;
+    log("tidy stuck", { since: tidying.at, step: tidying.step });
   }
+  const mine = tidying = { at: now, step: "archive" };
+  const step = (what, call) => { mine.step = what; return call(); };
+  try {
+    await archive(names);
+    await step("prune", () => prune(bots));
+    for (const k of terminals()) {
+      if (k.state !== "live") continue;
+      const bot = k.labels?.["scheduler.bot"], kept = k.labels?.["herdr.tab"] || k.labels?.["scheduler.thread"];
+      if (bot && !names.has(bot)) {
+        if (!kept && !going(k.status)) {
+          await step(`hc kill ${k.address}`, () => hc(["kill", k.address]));
+          await step(`hc rm ${k.address}`, () => hc(["rm", k.address]));
+        }
+        continue;
+      }
+      const row = (shared("scheduler.history") ?? []).find((r) => r.id === k.labels?.["scheduler.run"] && r.terminal === k.address);
+      if (row?.status !== "sent") continue; // not one still waiting for its prompt
+      // A row from before `turn` was kept counts from 0: any ended turn.
+      const kids = terminals().filter((c) => c.parent === k.address);
+      const s = settled(k, row.turn ?? 0, kids, quiet.get(k.address), now, calmOf(k, kids, now));
+      if (!s.over) { s.quiet ? quiet.set(k.address, s.quiet) : quiet.delete(k.address); continue; }
+      quiet.delete(k.address);
+      patch(row.id, { status: "done" });
+      if (!kept) await step(`hc kill ${k.address}`, () => hc(["kill", k.address]));
+    }
+  } catch (e) {
+    log("tidy failed", { step: mine.step, note: String(e?.message ?? e) });
+    throw e;
+  } finally { if (tidying === mine) tidying = null; }
 }
 
 // Waits until the agent takes input: `hc wait` returns once it reports idle. Short waits in a loop,
@@ -451,7 +504,8 @@ const rounds = {};
 export const roundsOf = (name) => rounds[name] ?? [];
 function noteRound(bot, row) {
   rounds[bot] = [row, ...roundsOf(bot)].slice(0, HISTORY);
-  append(bot, [row]).catch(() => {}); // ponytail: a round line that can't be written is only in memory
+  // ponytail: a round line that can't be written is only in memory
+  append(`${HISTORY_DIR()}/${bot}`, [row]).catch((e) => log("round not written", { bot, note: String(e?.message ?? e) }));
 }
 
 // A code bot's round: `ended` for each live terminal holding one of its threads (true lets it go),
@@ -554,5 +608,6 @@ export function state(row) {
   const all = terminals(), k = all.find((k) => k.address === row.terminal && k.labels?.["scheduler.run"] === row.id);
   if (!k || k.state !== "live") return "ended";
   if (k.status === "blocked") return "blocked";
-  return working(k, all.filter((c) => c.parent === k.address)) ? "running" : "done";
+  const now = Date.now(), kids = all.filter((c) => c.parent === k.address);
+  return working(k, kids, calmOf(k, kids, now), now) ? "running" : "done";
 }

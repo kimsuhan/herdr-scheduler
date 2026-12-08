@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { VERSION, newer, available, checkUpdate } from "./update.js";
+import { VERSION, newer, available, checkUpdate, bugReport } from "./update.js";
 import { updatePrompt } from "./prompt.js";
 
 const DAY = 86_400_000, HOUR = 3_600_000;
@@ -62,4 +62,15 @@ test("updatePrompt keeps the person's schedules", () => {
   assert.match(p, /at tag v9\.0\.0/);
   assert.match(p, /Never delete, move or overwrite anything in ~\/\.config\/herdr-app\/mods\/herdr-scheduler\/jobs\//);
   assert.match(p, /Talk to me in Korean/);
+});
+
+test("bugReport: the versions and the log lines, without their ids", () => {
+  const r = bugReport("herdr-app 0.1.20", [
+    { id: "a1", at: Date.UTC(2026, 11, 8, 1, 2, 3), what: "tidy stuck", since: 5, step: "hc kill t4" },
+    { id: "b2", at: Date.UTC(2026, 11, 8, 0, 0, 0), what: "plain" },
+  ]);
+  assert.match(r, new RegExp(`herdr-scheduler v${VERSION.replace(/\./g, "\\.")}, herdr-app 0\\.1\\.20`));
+  assert.match(r, /2026-12-08T01:02:03\.000Z tidy stuck \{"since":5,"step":"hc kill t4"\}\n2026-12-08T00:00:00\.000Z plain\n/);
+  assert.doesNotMatch(r, /a1|b2/);
+  assert.match(bugReport("", []), /herdr-app \(unknown\)[\s\S]*\(empty\)/);
 });

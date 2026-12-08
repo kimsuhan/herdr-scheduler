@@ -4,7 +4,7 @@
 // Pure: `shared` and `setShared` are handed in, so `node --test` runs it.
 
 // The release this copy is. Bumped in the commit that gets the tag (AGENTS.md, Versions).
-export const VERSION = "0.3.2";
+export const VERSION = "0.4.0";
 export const REPO = "kimsuhan/herdr-scheduler";
 
 /** a > b, for versions like v1.2.3 or 1.2.3. */
@@ -37,3 +37,20 @@ export async function checkUpdate(shared, setShared, now = Date.now()) {
     setShared(KEY, { ...s, checked: now - DAY + HOUR }); // offline, or a network not up yet after a wake
   }
 }
+
+/** A bug report's text for a new GitHub issue: what to fill in, the versions, and the log lines (newest
+ *  first, as `recentLog` gives them). The person pastes it and reads it first: the log names their
+ *  terminals and schedules, and a schedule's items can name private repositories. */
+export function bugReport(herdr, log) {
+  const lines = log.map(({ id: _, at, what, ...rest }) =>
+    `${new Date(at).toISOString()} ${what}${Object.keys(rest).length ? ` ${JSON.stringify(rest)}` : ""}`);
+  return [
+    "**What happened**", "", "(what you did, what you expected, what you saw)", "",
+    "**Versions**", "", `herdr-scheduler v${VERSION}, ${herdr || "herdr-app (unknown)"}`, "",
+    "**Recent log** (newest first; remove anything private)", "",
+    "```", ...(lines.length ? lines : ["(empty)"]), "```", "",
+  ].join("\n");
+}
+
+/** Where a new issue is filed. The report goes by the clipboard, not the URL: nothing leaves before the person sends it. */
+export const ISSUE_URL = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent("Bug: ")}`;

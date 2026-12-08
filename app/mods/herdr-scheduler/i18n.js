@@ -6,7 +6,10 @@ export const LANGUAGES = [["en", "English"], ["ko", "한글"]];
 
 const KO = {
   // The panel
-  "Scheduler": "스케줄러", "Settings": "설정", "Language": "언어", "Add schedule": "스케줄 추가", "Add script": "스크립트 추가", "New script": "새 스크립트",
+  "Scheduler": "스케줄러", "Settings": "설정", "Language": "언어", "Report a bug": "버그 신고",
+  "Copies the versions and the recent log, then opens a new GitHub issue to paste them into. Read it before you send it: the log can name your terminals, schedules and repositories.":
+    "버전과 최근 로그를 복사하고, 붙여 넣을 새 GitHub 이슈를 엽니다. 보내기 전에 읽어 보세요. 로그에 터미널, 스케줄, 저장소 이름이 들어 있을 수 있습니다.",
+  "Copy report and open GitHub": "리포트 복사하고 GitHub 열기", "Copied. Paste it into the issue": "복사했습니다. 이슈에 붙여 넣으세요", "Add schedule": "스케줄 추가", "Add script": "스크립트 추가", "New script": "새 스크립트",
   "A script checks something on a schedule and reacts only to what is new.": "스크립트는 정해진 주기마다 무언가를 확인하고, 새로 생긴 일에만 반응합니다.",
   "Check": "확인", "on its schedule": "정해진 주기마다", "New only": "새 항목만", "each item once": "항목마다 한 번",
   "React": "반응", "an agent, or a note": "에이전트 또는 알림",

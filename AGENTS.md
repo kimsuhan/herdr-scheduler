@@ -19,8 +19,8 @@ Built: prompt schedules, code schedules, the panel with its form, and the headle
   - `schedule.test.js`: `node --test` cases for `schedule.js`.
   - `i18n.js` and `i18n.test.js`: the panel's languages (English and Korean), and the test that every
     string the code shows has a text in each.
-  - `update.js` and `update.test.js`: `VERSION`, and the daily check for a newer release (pure: `shared`
-    and `setShared` are handed in). The Update page's prompt is `updatePrompt` in `prompt.js`.
+  - `update.js` and `update.test.js`: `VERSION`, the daily check for a newer release (pure: `shared`
+    and `setShared` are handed in), and the bug report's text. The Update page's prompt is `updatePrompt` in `prompt.js`.
   - `prompt.js`: the prompts the Add script page, a script's form and the Update page give an agent. The script
     ones describe the script format, so they change whenever the format or `ctx` does.
   - `settings.svg`, `plus.svg`, `script.svg`, `pencil.svg`, `trash.svg`: the icons.
@@ -35,8 +35,9 @@ Split a file only when it earns it (`run.js` out of `engine.js` once the three p
 ## Rules
 
 - The mod is the whole product. Don't add a CLI, a daemon, an install script or a config file outside
-  the mod folder. If something seems to need one, stop and raise it. The one write outside it is history:
-  day files under `data/herdr-scheduler/history/` in Herdr's home (a write in the mod folder reloads the mod).
+  the mod folder. If something seems to need one, stop and raise it. The writes outside it are day files
+  in Herdr's home (a write in the mod folder reloads the mod): history under `data/herdr-scheduler/history/`,
+  and under `data/herdr-scheduler/log/` what went wrong with no history row to show it, for bug reports.
 - Schedules load only from `jobs/` inside the mod folder: Herdr blocks imports from outside it, and
   `new Function` is disabled. A broken schedule file stops that schedule only and shows in the panel.
 - The schedule file format and `ctx` are the public API: adding a field is cheap, changing or removing one
@@ -132,7 +133,8 @@ Split a file only when it earns it (`run.js` out of `engine.js` once the three p
 - Whose work an agent is doing is guessed (`settled` in `schedule.js`): a run is over 30 seconds after a turn
   ends with nothing at work. A person who writes to it within those 30 seconds is counted as the run; work
   the agent waits on that is neither its `records` nor an `hc` child (Claude's background shell commands)
-  isn't seen, so the run can end early; and a child left running with no status (a dev server) holds it.
+  isn't seen, so the run can end early; and a child left running with no status (a dev server), or a
+  record that never ends (a hung background shell), holds it and its schedule for 2 hours after the agent itself went still.
 - The form writes a schedule as plain data: editing a hand-written file through it drops the file's comments.
   It can't rename a script (only a prompt schedule), and agent arguments with spaces need the file. There is no pause-all.
 - History in `shared` is the newest 50 runs per schedule; older ones and every round are in day files. A day

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { duration, parse, slot, next, due, describe, items, remember, dayFile, keepDays, expired, rows, fold, working, settled } from "./schedule.js";
+import { duration, parse, slot, next, due, describe, items, remember, dayFile, keepDays, expired, rows, fold, working, still, settled } from "./schedule.js";
 
 // Local-time dates, so the cases hold in any time zone. 2026-11-12 is a Thursday.
 const at = (d, h, m = 0) => new Date(2026, 10, d, h, m).getTime();
@@ -84,6 +84,19 @@ test("working: the terminal, an agent inside it, or a terminal it started", () =
   assert.equal(working({ status: "idle" }, [{ state: "live" }]), true); // a program, still running
   assert.equal(working({ status: "done", records: { a: { state: "done" } } }, [{ state: "live", status: "idle" }, { state: "finished" }]), false);
   assert.equal(working({}, []), false); // a shell: no status
+  // Still for the hold, its helpers no longer count; it itself still does.
+  const hung = { status: "done", turn: 2, records: { a: { state: "working" } } }, calm = { turn: 2, at: 0 };
+  assert.equal(working(hung, [{ state: "live" }], calm, 7_199_999), true);
+  assert.equal(working(hung, [{ state: "live" }], calm, 7_200_000), false);
+  assert.equal(working({ ...hung, status: "working" }, [], calm, 7_200_000), true);
+});
+
+test("still: since when a terminal itself is off work, kept while its turn stays", () => {
+  assert.equal(still({ status: "working", turn: 2 }, { turn: 2, at: 0 }, 5), null);
+  assert.equal(still({ status: "blocked", turn: 2 }, null, 5), null);
+  assert.deepEqual(still({ status: "done", turn: 2 }, null, 5), { turn: 2, at: 5 });
+  assert.deepEqual(still({ status: "done", turn: 2 }, { turn: 2, at: 1 }, 5), { turn: 2, at: 1 });
+  assert.deepEqual(still({ status: "idle", turn: 3 }, { turn: 2, at: 1 }, 5), { turn: 3, at: 5 });
 });
 
 test("settled: a run's work is over once a turn ended since its prompt and nothing worked for a while", () => {
@@ -104,6 +117,11 @@ test("settled: a run's work is over once a turn ended since its prompt and nothi
   assert.deepEqual(settled(k("idle", 5), 4, [], still, 29_999), { quiet: still, over: false });
   assert.deepEqual(settled(k("idle", 5), 4, [], still, 30_000), { quiet: still, over: true });
   assert.deepEqual(settled(k("done", 6), 4, [], still, 40_000), { quiet: { turn: 6, at: 40_000 }, over: false });
+  // A background command that never ends holds it for the hold only.
+  const hung = k("done", 5, { a: { state: "working" } });
+  assert.equal(settled(hung, 4, [], still, 7_199_999, still).over, false);
+  assert.deepEqual(settled(hung, 4, [], null, 7_200_000, still), { quiet: { turn: 5, at: 7_200_000 }, over: false });
+  assert.equal(settled(hung, 4, [], { turn: 5, at: 7_200_000 }, 7_230_000, still).over, true);
 });
 
 test("history files: day, keep, expired", () => {

@@ -21,9 +21,13 @@ its own JavaScript** inside Herdr on every round, with **whatever programs it ca
 before putting it in `jobs/`. The mod reads the folder `<worktrees.directory>/<repo>/<name>` (default `~/.herdr/worktrees`) to see if a
 checkout exists. Its own network use is one GET a day at most to `api.github.com` for this repo's latest
 release (no token, nothing about you); `git fetch`, the agents and a code schedule's programs reach the rest.
+Settings' "Copy report and open GitHub" copies a report to the clipboard and opens a new issue page of this
+repo in the browser: nothing is sent until you paste and submit it yourself.
 The only files it writes or deletes are the schedules in its own `jobs/` folder, when you save or delete one
 in the form, and its history, one file per schedule and day under `~/.config/herdr-app/data/herdr-scheduler/history/`
-(item keys and programs' error output are in it; removing the mod leaves it there). Its other state is in
+(item keys and programs' error output are in it; removing the mod leaves it there), and a log of what went
+wrong with no history row to show it (a stuck tidy, a hold that let go, a day file it couldn't write) under
+`~/.config/herdr-app/data/herdr-scheduler/log/`, kept 30 days. Its other state is in
 Herdr's shared state under `scheduler.*`.
 
 Schedules run only while Herdr is open and a copy of this mod has been shown once in the shown layout. A
@@ -98,7 +102,13 @@ Top to bottom:
   - a bordered card: "Write it by hand" over an 11.5px `muted` line, then two lines in the terminal
     font, the example file's path and "→ …/jobs/<name>.js".
 - **Settings** (after clicking "Settings"): the header's "‹" and "Settings"; a "Language" label (11px
-  semibold `dim`) over two pills, "English" and "한글".
+  semibold `dim`) over two pills, "English" and "한글"; then 12px further down a "Report a bug" label (the
+  same look), an 11.5px `muted` line "Copies the versions and the recent log, then opens a new GitHub issue
+  to paste them into. Read it before you send it: the log can name your terminals, schedules and
+  repositories.", and a 26px `raised` bordered button "Copy report and open GitHub" (12px). Clicking it runs
+  `herdr-app --version`, writes `bugReport(version, await recentLog(40))` to the clipboard, opens
+  `https://github.com/kimsuhan/herdr-scheduler/issues/new?title=Bug%3A%20` (`cx.open_url`) and reads
+  "Copied. Paste it into the issue" until Settings is opened again.
 - **Update** (after clicking the pill): the header's "‹" and "Update"; 14px padding, 12px gaps:
   "herdr-scheduler v<x.y.z> is out. You have v<VERSION>." (13px), then the Add script page's agent card,
   titled "Have an agent update it", note "The agent reads the release, copies it over this mod and leaves
@@ -198,7 +208,9 @@ Top to bottom:
      a failure. Keys are made strings.
   3. Each item in order: the round stops if the schedule is busy (a live terminal whose `scheduler.run`
      row of this schedule is still "starting" or "sent" is at work: its status is working or blocked, one
-     of its `records` is, or a live terminal with it as `parent` is working, blocked or has no status); an
+     of its `records` is, or a live terminal with it as `parent` is working, blocked or has no status;
+     the records and children stop counting once the terminal itself has been still at one turn for 2
+     hours); an
      item with a `thread` whose terminal (`scheduler.thread=<name>:<thread>`) is working or blocked is
      passed over and stays unseen; an item whose key is in
      `scheduler.seen` is passed over; otherwise its key is written there (before anything is awaited)
@@ -217,7 +229,12 @@ Top to bottom:
   its `at`; a `note` is cut to 2000 characters. Shared state keeps each schedule's newest 50 runs (they are
   patched as they go, and finished background agents are found through them); on every tick the ones past
   that, and those of schedules no longer in `jobs/`, are added to their day file and then dropped from shared
-  state. Rounds go to the file as they end. A write is `writeTextFile(path, old + lines, old)` from a
+  state. Rounds go to the file as they end. What went wrong with no row to show it goes to
+  `data/herdr-scheduler/log/<YYYY-MM-DD>.jsonl`, one `{ id, at, what, ... }` per line: "tidy stuck"
+  (`since`, `step`: "archive", "prune", "hc kill <t>" or "hc rm <t>"), "tidy failed" (`step`, `note`),
+  "hold passed" (once per terminal and turn: `terminal`, `bot`, `run`, `turn`, the titles of the `records`
+  and the addresses of the children still at work), "history not written" and "round not written" (`bot`,
+  `note`). Log files older than 30 days go with the day files. A write is `writeTextFile(path, old + lines, old)` from a
   cached copy of the file, one at a time through a single queue; when the file changed under it, it is read
   again once. Reading a file keeps each `id` once (a reload between the write and the drop writes rows again)
   and passes over a broken line.
@@ -276,7 +293,9 @@ Top to bottom:
   (`turn` on the row; a row without it counts from 0), and for 30 seconds nothing is at work: not the
   terminal, not its `records`, not a live terminal with it as `parent`. Each tick checks, keeping in memory
   since when each terminal has been still at which turn (a new turn starts the 30 seconds again), and marks
-  the row "done". From then on the terminal is no longer the schedule's run: a person carrying on the
+  the row "done". Once the terminal itself has been still at one turn for 2 hours (kept in memory too, so
+  a reload starts the 2 hours again), its records and children no longer count, here, for busy, or for
+  "running": a background command that never ends doesn't hold the run and its schedule for ever. From then on the terminal is no longer the schedule's run: a person carrying on the
   conversation doesn't make the schedule busy or the row "running".
 - A background agent is ended when its run is over: it has no tab, so left alive it is a program holding
   memory that nobody sees. Its row is marked "done" first and its last screen stays readable from the
@@ -289,7 +308,9 @@ Top to bottom:
   (unless no schedule is left at all: an unreadable `jobs/` looks the same).
 - Saving a file in `jobs/` reloads the mod: the list follows at once and nothing runs, ends or is
   dropped for the next 30 seconds, so a run of saves doesn't start runs that the next save cuts off. A
-  tidy whose `hc` calls are still going when the next tick comes is not started again.
+  tidy (one at a time for all copies) whose `hc` calls are still going when the next tick comes is not
+  started again, unless it started 5 minutes ago: then it is taken for stuck, a call that never came back,
+  and a new one starts.
 
 ## Built from
 
@@ -303,9 +324,11 @@ Top to bottom:
   key, now, cap = 500)` (the seen keys with one added, the oldest dropped past the cap); `dayFile(at)`;
   `keepDays("30d")`; `expired(files, keep, now)` (the day files before the day `keep` days back);
   `rows(text)` (a day file's rows, newest first, each id once); `fold(rows)` (rounds in a row with nothing new as one row
-  with `count` and `from`); `going(status)` (working or blocked); `working(k, children)` (the terminal, one
-  of its `records` or a live child at work); `settled(k, turn, children, quiet, now, wait = 30000)` (whether
-  a run is over, with `{ turn, at }` to pass back next time).
+  with `count` and `from`); `going(status)` (working or blocked); `still(k, prev, now)` (`{ turn, at }` since
+  the terminal itself has been still at its turn, or null while it works); `HOLD` (7200000); `working(k, children, calm,
+  now, hold = HOLD)` (the terminal, one of its `records` or a live child at work; only the terminal once `calm`,
+  from `still`, is `hold` old); `settled(k, turn, children, quiet, now, calm, wait = 30000)` (whether a run
+  is over, with `{ turn, at }` to pass back next time).
   `schedule.test.js` covers them with `node --test`.
 - `i18n.js`, pure: `LANGUAGES`; `say(lang, key, ...args)`, where the English text in the code is the key
   and `{0}`, `{1}` are filled in. A language is a map from key to text plus patterns for messages with a
@@ -315,7 +338,8 @@ Top to bottom:
 - `engine.js`: `load()` reads `jobs/` with `fs/promises` `readdir` and imports each file with
   `import(["./jobs/", file].join(""))`; `tick(bots)` returns what to start; `start(bot, trigger)` (a run,
   or a code schedule's round); `state(row)`; `busy(name)`; `where(w)`; `tidy(bots)` (moves rows to the day files and deletes
-  expired ones, then marks runs that are over "done" and ends their background agents); `running(name)`; `roundsOf(name)` (a code schedule's rounds, newest first, kept in a
+  expired ones, then marks runs that are over "done" and ends their background agents); `recentLog(n)` (the
+  newest `n` log rows from the last two log files); `running(name)`; `roundsOf(name)` (a code schedule's rounds, newest first, kept in a
   module-level object); `historyDays(name)` and `historyDay(name, file)` (for All history); `setPaused(name, on)`; `check(bot)` (a code schedule
   checks to `{ schedule, code: true }` and is called through its file's object, so `this` works);
   `save(name, bot, fresh)` and `remove(name)` with `fs/promises` `exists`, `mkdir`, `writeFile`, `unlink`.
@@ -330,6 +354,9 @@ Top to bottom:
   only when shared `scheduler.update` (`{ checked, latest }`) is a day old. `checked` is written before the
   request so copies starting together ask once; a failure sets it a day less an hour back (retried in an
   hour); a `tag_name` is kept only if it matches `^v?\d+\.\d+\.\d+$`, since it goes into a prompt.
+  `bugReport(herdr, log)`: "**What happened**" with a line to replace, "**Versions**"
+  (`herdr-scheduler v<VERSION>, <herdr-app --version>`), and "**Recent log**" as a code block, a line per
+  row: its `at` as ISO, `what`, then the other fields as JSON (no `id`). `ISSUE_URL`, the new issue page.
   `main.js` calls it from `init` (not under `checking()`) and every hour. `update.test.js` covers it.
 - `main.js`: the `View`, `cx.timer.every(30000)` for the engine and `cx.timer.every(1000)` to redraw the
   timers (not in the headless copy), the list, detail and form (`InputState`, `Input`,
@@ -398,8 +425,8 @@ Top to bottom:
   second item at once: stop after an item that gave an agent work.
 - An agent's turn is not its run. A reviewer that starts helpers (`hc run --bg` with itself as parent)
   ends its turn while they work and starts another when they report, so a run is over only when a turn
-  has ended and nothing worked for a while. Claude's own background agents keep its status working (they
-  are its `records`). The other way, an agent a run started keeps working for the person afterwards
+  has ended and nothing worked for a while. Claude's own background agents and shell commands keep it
+  at work (they are its `records`), and a hung one would never stop: hence the 2-hour hold. The other way, an agent a run started keeps working for the person afterwards
   (a tab they talk in, a thread's reviewer they ask more): only the run's row says whose work it is.
 - A thread's terminal must survive the schedule's next background start: the cleanup skips terminals with a
   `scheduler.thread` label, and `ended` is what lets them go.
